@@ -1,0 +1,17 @@
+﻿version: "3.9"
+
+services:
+  monitoring-nifi:
+    build: .
+    container_name: monitoring-nifi
+    ports:
+      - "3000:3000"
+    environment:
+      NIFI_TLS_INSECURE: "true"
+      # Opcional: caminho do log dentro do container
+      # NIFI_LOG_PATH: "/logs/nifi-app.log"
+    volumes:
+      # Opcional: monte os logs do NiFi aqui para ler no console
+      # - /caminho/no/host/logs-nifi:/logs:ro
+      - ./:/app
+    restart: unless-stopped

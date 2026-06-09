@@ -1,0 +1,131 @@
+﻿<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NiFi Monitor</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg-primary:#0a0e17;--bg-card:#111827;--bg-card-hover:#1a2332;--border:#1e293b;--text-primary:#e2e8f0;--text-secondary:#94a3b8;--text-muted:#64748b;--accent-blue:#38bdf8;--accent-green:#22c55e;--accent-amber:#f59e0b;--accent-red:#ef4444}
+*{margin:0;padding:0;box-sizing:border-box} body{font-family:'DM Sans',sans-serif;background:var(--bg-primary);color:var(--text-primary)}
+.app{max-width:1400px;margin:0 auto} .header,.config-bar,.content{padding:1rem 1.5rem}
+.header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)}
+.logo{width:36px;height:36px;border-radius:10px;object-fit:cover;display:block}
+.status-pill{padding:.35rem .85rem;border-radius:999px;border:1px solid var(--border);font-family:'JetBrains Mono';font-size:.75rem}
+.connected{color:var(--accent-green)} .connecting{color:var(--accent-amber)} .disconnected{color:var(--accent-red)}
+.config-bar{display:flex;gap:.6rem;flex-wrap:wrap;border-bottom:1px solid var(--border)} input,button{padding:.5rem .7rem;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);color:var(--text-primary);font-family:'JetBrains Mono'}
+button{cursor:pointer} .btn-primary{background:var(--accent-blue);color:#071018;border:none}
+.summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1rem;margin-bottom:1rem}
+.summary-card{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:1rem}
+.summary-card.active-filter{border-color:var(--accent-blue);box-shadow:0 0 0 1px rgba(56,189,248,.45) inset}
+.label{font-size:.72rem;color:var(--text-muted);font-family:'JetBrains Mono'} .value{font-size:1.5rem;font-family:'JetBrains Mono';font-weight:700}
+.value-green{color:var(--accent-green)} .value-red{color:var(--accent-red)} .value-amber{color:var(--accent-amber)}
+.table-wrap{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;overflow:auto;margin-bottom:1rem}
+th,td{padding:.65rem .85rem;border-bottom:1px solid rgba(148,163,184,.15);font-family:'JetBrains Mono';font-size:.78rem;text-align:left}
+th{color:var(--text-muted);font-size:.68rem;text-transform:uppercase}
+.tag{padding:.1rem .5rem;border-radius:6px;font-size:.68rem} .ok{color:var(--accent-green)} .warn{color:var(--accent-amber)} .error{color:var(--accent-red)}
+.log-console{background:#070b12;border:1px solid var(--border);border-radius:12px;padding:.9rem;height:220px;overflow:auto;font-family:'JetBrains Mono';font-size:.75rem;line-height:1.55;color:#b9c7dc}
+.log-line{white-space:pre-wrap;border-bottom:1px dashed rgba(148,163,184,.18);padding:.2rem 0}
+@media (max-width:768px){.header,.config-bar,.content{padding:1rem}.summary-grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="app">
+<header class="header"><div style="display:flex;gap:.75rem;align-items:center"><img class="logo" src="/logo.jpg" alt="Logo"><h1 style="font-family:'JetBrains Mono';font-size:1rem"><span style="color:var(--accent-blue)">NiFi</span> Monitor</h1></div><div id="statusPill" class="status-pill disconnected">Desconectado</div></header>
+<div class="config-bar">
+<input id="nifiUrl" placeholder="http://localhost:8080/nifi-api" style="min-width:320px">
+<input id="pgId" value="root" style="width:120px">
+<input id="groupFilter" placeholder="filtro grupo (nome)" style="min-width:220px">
+<input id="username" placeholder="usuario" style="width:140px">
+<input id="password" type="password" placeholder="senha" style="width:140px">
+<input id="bearerToken" placeholder="bearer token (opcional)" style="min-width:240px">
+<input id="logPath" placeholder="caminho nifi-app.log (opcional)" style="min-width:280px">
+<input id="refreshInterval" type="number" value="15" min="5" max="300" style="width:90px">
+<button class="btn-primary" onclick="startMonitoring()">Conectar</button><button onclick="stopMonitoring()">Parar</button><span id="lastUpdate" style="font-family:'JetBrains Mono';font-size:.75rem;color:var(--text-muted)">-</span>
+</div>
+<div class="content">
+<div class="summary-grid">
+<div class="summary-card"><div class="label">Connections</div><div class="value" id="totalConn">-</div></div>
+<div class="summary-card"><div class="label">FlowFiles em fila</div><div class="value" id="totalQueued">-</div></div>
+<div class="summary-card"><div class="label">Processors</div><div class="value" id="totalProc">-</div></div>
+<div class="summary-card"><div class="label">Erros (bulletins)</div><div class="value value-red" id="totalErr">-</div></div>
+</div>
+<div class="summary-grid">
+<div class="summary-card" id="cardRunning" style="cursor:pointer"><div class="label">Processors Running</div><div class="value value-green" id="procRunning">-</div></div>
+<div class="summary-card" id="cardStopped" style="cursor:pointer"><div class="label">Processors Stopped</div><div class="value value-red" id="procStopped">-</div></div>
+<div class="summary-card" id="cardInvalid" style="cursor:pointer"><div class="label">Processors Invalid</div><div class="value value-amber" id="procInvalid">-</div></div>
+<div class="summary-card" id="cardOther" style="cursor:pointer"><div class="label">Processors Outros</div><div class="value" id="procOther">-</div></div>
+</div>
+<h3 style="margin:.6rem 0">Filas</h3>
+<div class="table-wrap"><table><thead><tr><th>Process Group</th><th>Connection</th><th>Origem -> Destino</th><th>FlowFiles</th><th>Tamanho</th><th>Backpressure</th></tr></thead><tbody id="queueBody"></tbody></table></div>
+<h3 style="margin:.6rem 0">Jobs / Processadores</h3>
+<div class="table-wrap"><table><thead><tr><th>Process Group</th><th>Nome</th><th>Tipo</th><th>ID</th><th id="procStatusHeader" style="cursor:pointer">Status</th><th>Tarefas</th><th>In</th><th>Out</th><th>Bytes</th></tr></thead><tbody id="procBody"></tbody></table></div>
+<h3 style="margin:.6rem 0">Console de Eventos (Bulletins)</h3>
+<div class="log-console" id="logConsole"></div>
+</div>
+</div>
+<script>
+let timer=null;
+let procStatusFilter='ALL';
+let procStatusCycle=['ALL','RUNNING','STOPPED','INVALID','OTHER'];
+function setStatus(state,text){const p=document.getElementById('statusPill');p.className='status-pill '+state;p.textContent=text}
+const fmtN=n=>new Intl.NumberFormat('pt-BR').format(Number(n||0));
+function fmtB(b){b=Number(b||0);if(b>1e9)return (b/1e9).toFixed(1)+' GB';if(b>1e6)return (b/1e6).toFixed(1)+' MB';if(b>1e3)return (b/1e3).toFixed(1)+' KB';return b+' B'}
+function tagState(s){s=(s||'').toUpperCase();if(s.includes('RUN'))return '<span class="tag ok">RUNNING</span>';if(s.includes('STOP'))return '<span class="tag warn">STOPPED</span>';if(s.includes('INVALID'))return '<span class="tag error">INVALID</span>';return '<span class="tag">'+s+'</span>'}
+function normStatus(s){s=String(s||'').toUpperCase();if(s.includes('RUN'))return 'RUNNING';if(s.includes('STOP'))return 'STOPPED';if(s.includes('INVALID'))return 'INVALID';return 'OTHER'}
+function render(data){
+const filter=(document.getElementById('groupFilter').value||'').trim().toLowerCase();
+const connections=(data.connections||[])
+  .filter(c=>(c.queuedCount||0)>0)
+  .filter(c=>!filter||(c.processGroupName||'').toLowerCase().includes(filter));
+const processorsAll=(data.processors||[]).filter(p=>!filter||(p.processGroupName||'').toLowerCase().includes(filter));
+const processors=processorsAll.filter(p=>procStatusFilter==='ALL'||normStatus(p.runStatus||p.state)===procStatusFilter);
+document.getElementById('totalConn').textContent=fmtN(connections.length);
+document.getElementById('totalQueued').textContent=fmtN(connections.reduce((a,c)=>a+(c.queuedCount||0),0));
+document.getElementById('totalProc').textContent=fmtN(processors.length);
+const running=processors.filter(p=>String(p.runStatus||p.state||'').toUpperCase().includes('RUN')).length;
+const stopped=processors.filter(p=>String(p.runStatus||p.state||'').toUpperCase().includes('STOP')).length;
+const invalid=processors.filter(p=>String(p.runStatus||p.state||'').toUpperCase().includes('INVALID')).length;
+const other=Math.max(0,processors.length-running-stopped-invalid);
+document.getElementById('procRunning').textContent=fmtN(running);
+document.getElementById('procStopped').textContent=fmtN(stopped);
+document.getElementById('procInvalid').textContent=fmtN(invalid);
+document.getElementById('procOther').textContent=fmtN(other);
+const statusHeader=document.getElementById('procStatusHeader');
+statusHeader.textContent=`Status ${procStatusFilter==='ALL'?'(Todos)':`(${procStatusFilter})`}`;
+document.getElementById('cardRunning').classList.toggle('active-filter',procStatusFilter==='RUNNING');
+document.getElementById('cardStopped').classList.toggle('active-filter',procStatusFilter==='STOPPED');
+document.getElementById('cardInvalid').classList.toggle('active-filter',procStatusFilter==='INVALID');
+document.getElementById('cardOther').classList.toggle('active-filter',procStatusFilter==='OTHER');
+const errCount=data.bulletins.filter(b=>(b.severity||'').toUpperCase()==='ERROR').length;
+document.getElementById('totalErr').textContent=fmtN(errCount);
+document.getElementById('lastUpdate').textContent='Atualizado: '+new Date().toLocaleTimeString('pt-BR');
+document.getElementById('queueBody').innerHTML=connections.map(c=>`<tr><td>${c.processGroupName||'-'}</td><td>${c.name}</td><td>${c.source} -> ${c.destination}</td><td>${fmtN(c.queuedCount)}</td><td>${fmtB(c.queuedSize)}</td><td>${fmtN(c.backPressureObjectThreshold)}</td></tr>`).join('')||'<tr><td colspan="6">Sem dados</td></tr>';
+document.getElementById('procBody').innerHTML=processors.map(p=>`<tr><td>${p.processGroupName||'-'}</td><td>${p.name}</td><td>${p.type||'-'}</td><td>${p.id||'-'}</td><td>${tagState(p.runStatus||p.state)}</td><td>${fmtN(p.tasks)}</td><td>${fmtN(p.flowFilesIn)}</td><td>${fmtN(p.flowFilesOut)}</td><td>${fmtB(p.bytesRead+p.bytesWritten)}</td></tr>`).join('')||'<tr><td colspan="9">Sem dados</td></tr>';
+const hasAppLog=Array.isArray(data.appLogLines)&&data.appLogLines.length>0;
+document.getElementById('logConsole').innerHTML=hasAppLog
+?data.appLogLines.map(line=>`<div class="log-line">${line}</div>`).join('')
+:data.bulletins.slice(0,120).map(b=>`<div class="log-line">[${b.timestamp||'-'}] [${b.severity||'INFO'}] [PG: ${b.processGroupName||'-'}] ${b.sourceComponent}: ${b.message}</div>`).join('')||'<div class="log-line">Nenhum evento encontrado.</div>';
+}
+async function fetchData(){
+const baseUrl=document.getElementById('nifiUrl').value.trim(); const pgId=document.getElementById('pgId').value.trim()||'root';
+const username=document.getElementById('username').value.trim(); const password=document.getElementById('password').value;
+const bearerToken=document.getElementById('bearerToken').value.trim();
+const logPath=document.getElementById('logPath').value.trim();
+if(!baseUrl){setStatus('disconnected','Informe a URL'); return;}
+setStatus('connecting','Buscando...');
+try{const r=await fetch(`/api/monitor?baseUrl=${encodeURIComponent(baseUrl)}&pgId=${encodeURIComponent(pgId)}&username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}&bearerToken=${encodeURIComponent(bearerToken)}&logPath=${encodeURIComponent(logPath)}`);const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha');render(d);setStatus('connected','Conectado')}catch(e){setStatus('disconnected','Erro: '+e.message)}
+}
+function startMonitoring(){stopMonitoring();fetchData();const s=Math.max(5,parseInt(document.getElementById('refreshInterval').value||'15',10));timer=setInterval(fetchData,s*1000)}
+function stopMonitoring(){if(timer){clearInterval(timer);timer=null;}setStatus('disconnected','Parado')}
+document.getElementById('groupFilter').addEventListener('input',()=>{ if(window.__lastData) render(window.__lastData); });
+document.getElementById('procStatusHeader').addEventListener('click',()=>{ const i=procStatusCycle.indexOf(procStatusFilter); procStatusFilter=procStatusCycle[(i+1)%procStatusCycle.length]; if(window.__lastData) render(window.__lastData); });
+function setStatusFilterFromCard(next){ procStatusFilter=(procStatusFilter===next)?'ALL':next; if(window.__lastData) render(window.__lastData); }
+document.getElementById('cardRunning').addEventListener('click',()=>setStatusFilterFromCard('RUNNING'));
+document.getElementById('cardStopped').addEventListener('click',()=>setStatusFilterFromCard('STOPPED'));
+document.getElementById('cardInvalid').addEventListener('click',()=>setStatusFilterFromCard('INVALID'));
+document.getElementById('cardOther').addEventListener('click',()=>setStatusFilterFromCard('OTHER'));
+const _render=render; render=(data)=>{ window.__lastData=data; _render(data); };
+</script>
+</body>
+</html>
